@@ -1,12 +1,16 @@
 # fold-prime-tools
 
-Finding and proving primes N = k·b^n + 1 on Apple Silicon. Written in C with GMP. The GPU kernels are Metal, and each GPU host file (`.m`) is C plus the few Objective-C calls Apple's Metal API needs. Method and code: Turaq Rayn-McLean.
+Method and code: Turaq Rayn-McLean.
 
-Every PRIME these tools report is proved. Nothing here is a probable-prime claim.
+There is no single formula for the primes pattern. It is a method. Every prime makes its own ripples and has its own formula, and the method is how the pattern is constructed from them. Primes are seated without checking up to the prime: each prime is named from the midpoint, without testing every seat.
 
-## The method
+**The offset number line and the midpoint.** Lay the number line against its mirror at an offset Q, so that n faces Q − n; the middle of the offset, Q/2, is the midpoint. Two neighbouring primes p < q face each other across their midpoint (p + q)/2. A walker leaving p reads, at each x, the seat 2x − p that p faces, from the closures the blocks have already laid, and the first open one is q, reached when the walker stands on the midpoint. From 23: 25 is closed by 5, 27 by 3, and at 26 the walker faces 29, open. 29 is named from the midpoint, 26. The proofs and that run are in https://github.com/HaveMindHive/mirror-numbers.
 
-There is no single formula for where the primes sit. Each block writes its own rule, and the rules seat the primes before the walk reaches them. No seat is checked against the blocks one at a time; only the open seats go on to a proof.
+**This repository** carries the same blocks to large seats N = k·b^n + 1. Each pair (k, n) is a seat. A block q writes every seat it lands on before any seat is visited: for each k, none, or exactly the n with n ≡ n₀ (mod ord_q(b)). Block 5 on 78^n + 1: 78 ≡ 3 (mod 5), its order is 4, and 5 lands exactly on n ≡ 2 (mod 4); 78^2 + 1 = 6085 = 5 · 1217. Over the base-78 range n = 100,001 to 125,000, the landings close 2,901,225 of the 3,000,000 seats without visiting them. The 98,775 open seats go to an exact proof (Pocklington for any b, Proth for b = 2), and every PRIME these tools report is proved. 60513·78^101075 + 1 (191,249 digits) is prime.
+
+Written in C with GMP. The GPU kernels are Metal, and each GPU host file (`.m`) is C plus the few Objective-C calls Apple's Metal API needs.
+
+## Seats, landings, proof
 
 **1. Seats.** Fix the base b, the list of k and the range of n. Each pair (k, n) is a seat: one candidate N = k·b^n + 1.
 
