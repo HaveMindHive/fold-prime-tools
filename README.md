@@ -113,6 +113,24 @@ Build (Lean toolchain from `lean/lean-toolchain`, Mathlib v4.36.0-rc2):
 cd lean && lake exe cache get && lake build && lake env lean Axioms.lean
 ```
 
+### The 100,000-digit primes in Lean
+
+`lean/Certificates/` holds a kernel-checked Lean proof for each 100K-digit prime the strand walk found:
+
+| Prime | Digits | Lean theorem |
+|---|---|---|
+| 72821·2^332193 + 1 | 100,005 | `strand_prime_72821_332193` |
+| 480699·2^332193 + 1 | 100,006 | `strand_prime_480699_332193` |
+| 693533·2^332193 + 1 | 100,006 | `strand_prime_693533_332193` |
+
+`lean/StrandPrimes.lean` proves Proth's theorem in Lean from Mathlib (`proth`, `proth_of_chain`). Each certificate gives the witness a, the value a^k mod N, and the n − 1 squarings in chunks, each written in as a number and checked by `decide +kernel`. It ends in `Nat.Prime (k * 2 ^ n + 1)` and prints its axioms: `propext`, `Classical.choice`, `Quot.sound`. No `native_decide`. Each file is about 11 MB and takes 11 to 54 minutes to check, depending on machine load, and a few GB of memory. The times are in `lean/Certificates/check-log.txt`.
+
+```
+cd lean && lake build StrandPrimes && lake env lean Certificates/Prime_693533_332193.lean
+```
+
+`lean/make_certificate.py k n` writes the certificate for any Proth prime k·2^n + 1 (Python with gmpy2). It writes nothing if the Proth test fails.
+
 ## License
 
 MIT. See LICENSE.
