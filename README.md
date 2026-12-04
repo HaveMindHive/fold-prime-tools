@@ -10,7 +10,7 @@ There is no single formula for where the primes sit. Each block writes its own r
 
 **1. Seats.** Fix the base b, the list of k and the range of n. Each pair (k, n) is a seat: one candidate N = k·b^n + 1.
 
-**2. Landings.** A block q (an odd prime) lands on seat (k, n) when q divides k·b^n + 1. If q divides k, or q divides b (with n ≥ 1, as in every seat), it never lands. Otherwise landing means b^n ≡ −k⁻¹ (mod q). Then either q lands on no seat of that k, or it lands on exactly the n with n ≡ n₀ (mod ord_q(b)). So the rule for every block is fixed before any seat is visited, and the open seats are what is left once every block up to the depth Q has written its rule.
+**2. Landings.** A block q (an odd prime) lands on seat (k, n) when q divides k·b^n + 1. If q divides k, or q divides b (with n ≥ 1, as in every range used), it never lands. Otherwise landing means b^n ≡ −k⁻¹ (mod q). Then either q lands on no seat of that k, or it lands on exactly the n with n ≡ n₀ (mod ord_q(b)). So the rule for every block is fixed before any seat is visited, and the open seats are what is left once every block up to the depth Q has written its rule.
 
 - `landings/fold_landings.c` reads the landings for all k at once per q. It builds one table of b^j mod q for j < m, with m ≈ √(K·L) for K values of k and L values of n. Each k then needs one lookup per stretch of m values of n (baby/giant steps, Shanks 1971). When ord_q(b) < m, every landing is written out from n₀ and the period. A block therefore costs about 2√(K·L) operations instead of K·L. `fold_landings_fast.c` gives the same output, using Montgomery arithmetic.
 - `strand/strand_landings.c` handles a fixed n with many k (the strand). Block q lands on k ≡ k₀ = −(2^n)⁻¹ (mod q), so one power per block gives every landing.
@@ -72,15 +72,15 @@ sh gpu-proth/build.sh; sh gpu-general-base/build.sh; sh gpu-base78/build.sh
 
 ## Results: Sierpinski base 78 (Conjectures 'R Us)
 
-Range: all 120 remaining k, n = 100,001 to 125,000. Screening used `fold_landings` to q ≤ 10^11 for n = 100,001–100,999 and `fold_landings_fast` to q ≤ 10^12 for n = 101,000–125,000. That leaves 98,775 seats (`results/sierp78/seats-n100001-125000.txt`).
+Range: all 120 remaining k, n = 100,001 to 125,000. Screening used `fold_landings` to q ≤ 10^11 for n = 100,001–100,999 and `fold_landings_fast` to q ≤ 10^12 for n = 101,000–125,000. The range holds 3,000,000 seats. The landings close 2,901,225 of them without visiting them, and 98,775 stay open (`results/sierp78/seats-n100001-125000.txt`). Only the open seats go to a proof.
 
-Testing is in progress, in n order. n < 100,646 was tested with `fold_prove.c` and the general-base GPU prover; from 100,646 on, the base-78 prover is used. All verdict files are in `results/sierp78/`. To check coverage:
+Proving the open seats is in progress, in n order. n < 100,646 was tested with `fold_prove.c` and the general-base GPU prover; from 100,646 on, the base-78 prover is used. All verdict files are in `results/sierp78/`. To check coverage:
 
 ```
 check/coverage results/sierp78/seats-n100001-125000.txt results/sierp78/results-*.txt
 ```
 
-At publication, every seat below the n being tested had a verdict, with no disagreements and no undecided.
+At publication, every open seat below the n being tested had a verdict, with no disagreements and no undecided.
 
 - **60513·78^101075 + 1 (191,249 digits) is prime.** It was proven three ways with separate code: `gpu-base78`, `gpu-general-base` (4,685 s) and `prove-cpu/fold_prove.c` (plain GMP, 3 h 49 min). factordb id 1100000015430660559. k = 60513 is then retired from the run, as usual once a k has a prime.
 
@@ -90,7 +90,7 @@ The statements above are machine-checked in Lean 4 with Mathlib (`lean/`). Zero 
 
 | README statement | Lean theorem (namespace `FoldPrimeTools`) |
 |---|---|
-| "If q divides k, or q divides b (with n ≥ 1, as in every seat), it never lands." | `landing_never` |
+| "If q divides k, or q divides b (with n ≥ 1, as in every range used), it never lands." | `landing_never` |
 | "Otherwise landing means b^n ≡ −k⁻¹ (mod q)." (needs only q ∤ k) | `landing_iff` |
 | "either q lands on no seat of that k, or it lands on exactly the n with n ≡ n₀ (mod ord_q(b))" | `landing_set` |
 | The strand: "Block q lands on k ≡ k₀ = −(2^n)⁻¹ (mod q)" | `strand_landing` |

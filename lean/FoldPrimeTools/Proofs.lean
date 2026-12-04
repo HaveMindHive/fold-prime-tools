@@ -80,7 +80,7 @@ theorem isUnit_of_int_gcd_eq_one (x : ℤ) (N : ℕ) (h : Int.gcd x N = 1) :
 
 /-- README, Pocklington as `fold_prove.c` uses it: N = k·b^n + 1 with b^n > k, F = b^n.
 "N is prime when, for every prime p dividing b, some a has a^(N−1) ≡ 1 and
-gcd(a^((N−1)/p) − 1, N) = 1." (k ≥ 1, as every seat has.) -/
+gcd(a^((N−1)/p) − 1, N) = 1." (k ≥ 1 in every range used.) -/
 theorem fold_prove_prime (b k n N : ℕ) (hN : N = k * b ^ n + 1) (hk : 0 < k) (hkF : k < b ^ n)
     (hw : ∀ p : ℕ, p.Prime → p ∣ b →
       ∃ a : ℕ, a ^ (N - 1) ≡ 1 [MOD N] ∧ Int.gcd ((a : ℤ) ^ ((N - 1) / p) - 1) N = 1) :

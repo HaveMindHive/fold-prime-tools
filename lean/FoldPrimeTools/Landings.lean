@@ -10,8 +10,7 @@ These theorems prove the landing rule stated in the fold-prime-tools README
 
 namespace FoldPrimeTools
 
-/-- README: "If q divides k or b, it never lands." (For q ∣ b the seat needs n ≥ 1,
-which every seat range in the tools has.) -/
+/-- README: "If q divides k, or q divides b (with n ≥ 1, as in every range used), it never lands." -/
 theorem landing_never (q k b n : ℕ) (hq : q.Prime) (h : q ∣ k ∨ (q ∣ b ∧ 1 ≤ n)) :
     ¬ q ∣ k * b ^ n + 1 := by
   intro hd
