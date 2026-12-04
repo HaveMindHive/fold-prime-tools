@@ -1,0 +1,2 @@
+60513 101075 PRIME 13759.4
+ 78 < seat.txt  9887.85s user 29.56s system 72% cpu 3:49:19.41 total

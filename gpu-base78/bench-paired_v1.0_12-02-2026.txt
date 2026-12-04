@@ -1,0 +1,9 @@
+v1.1 b=78 n=100100 bits=629176 ntt=2^15 digit=24 J=26216 B=64  14.4151 ms/step = 0.22524 ms/step/seat  -> 141.7 s/seat for the full power
+s78  b=78 n=100100 bits=629176 ntt=2^16 digit=78^4 J=25025 B=64  8.3118 ms/step = 0.12987 ms/step/seat  -> 81.7 s/seat for the full power
+v1.1 b=78 n=125000 bits=785683 ntt=2^15 digit=24 J=32738 B=64  14.6217 ms/step = 0.22846 ms/step/seat  -> 179.5 s/seat for the full power
+s78  b=78 n=125000 bits=785683 ntt=2^16 digit=78^4 J=31250 B=64  8.7090 ms/step = 0.13608 ms/step/seat  -> 106.9 s/seat for the full power
+v1.1 b=78 n=100100 bits=629176 ntt=2^15 digit=24 J=26216 B=64  14.4312 ms/step = 0.22549 ms/step/seat  -> 141.9 s/seat for the full power
+s78  b=78 n=100100 bits=629176 ntt=2^16 digit=78^4 J=25025 B=64  8.4867 ms/step = 0.13261 ms/step/seat  -> 83.4 s/seat for the full power
+v1.1 b=78 n=125000 bits=785683 ntt=2^15 digit=24 J=32738 B=64  14.6658 ms/step = 0.22915 ms/step/seat  -> 180.0 s/seat for the full power
+s78  b=78 n=125000 bits=785683 ntt=2^16 digit=78^4 J=31250 B=64  8.5659 ms/step = 0.13384 ms/step/seat  -> 105.2 s/seat for the full power
+

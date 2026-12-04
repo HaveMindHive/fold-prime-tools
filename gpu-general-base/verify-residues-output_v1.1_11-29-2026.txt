@@ -1,0 +1,5 @@
+  (42 powers on the CPU: gcd(N, M1) > 1; the rest on the GPU)
+n=500: 120/120 residues identical to gmpy2.powmod
+  (33 powers on the CPU: gcd(N, M1) > 1; the rest on the GPU)
+n=3000: 100/100 residues identical to gmpy2.powmod
+n=25000: 4/4 residues identical to gmpy2.powmod

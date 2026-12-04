@@ -1,0 +1,20 @@
+known primes found with gmpy2: 571 of form 3^b*2^n+1, 170 odd k (331 s)
+known primes 3^b (all must be PRIME), --mixed B=64: 200 seats, n 64..8746, 200 prime
+known primes odd k (small and up to 127 bits, all must be PRIME), --mixed B=64: 170 seats, n 64..8198, 170 prime
+boundaries [154, 207, 506, 575, 1155, 1311, 2499, 2783, 5187, 5727, 10060, 11615, 20300, 23391, 40780, 46943, 81740, 94047] (k < 2^28) vs gmpy2: 73 seats, n 64..94048, 1 prime
+boundaries [88, 138, 440, 506, 1092, 1242, 2436, 2714, 5124, 5658, 10000, 11546, 20240, 23322, 40720, 46874, 81680, 93978] (3^18..3^60) vs gmpy2: 73 seats, n 86..93979, 0 prime
+random 3^b / odd k <= 128 bits vs gmpy2, --mixed B=64: 300 seats, n 68..11991, 31 prime
+same seats n <= 4000, --mixed B=7: 116 seats, n 68..3968, 30 prime
+same seats, mode A (2 planes) forced (PROTH_PLANES=2), --mixed B=64: 300 seats, n 68..11991, 31 prime
+same seats, mode B (3 planes) forced (PROTH_PLANES=3), --mixed B=64: 300 seats, n 68..11991, 31 prime
+--batch n=777 B=64 vs gmpy2: 26 seats, n 777..777, 0 prime
+--batch n=777 B=5 vs gmpy2: 26 seats, n 777..777, 0 prime
+--batch n=5003 B=64 vs gmpy2: 26 seats, n 5003..5003, 0 prime
+--batch n=5003 B=5 vs gmpy2: 26 seats, n 5003..5003, 0 prime
+--batch n=20011 B=64 vs gmpy2: 26 seats, n 20011..20011, 0 prime
+--batch n=20011 B=5 vs gmpy2: 26 seats, n 20011..20011, 0 prime
+--batch n=33220 B=64 vs gmpy2: 26 seats, n 33220..33220, 0 prime
+--batch n=33220 B=5 vs gmpy2: 26 seats, n 33220..33220, 0 prime
+seats identical: 1740/1740, mismatches 0 (1575 s)
+480699*2^332193+1 PRIME, 72821*2^332193+1 PRIME (ok, 39 s); others: 480701:C 480703:C 480705:C 480707:C 480709:C 480711:C
+exit 0

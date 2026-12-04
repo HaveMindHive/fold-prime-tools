@@ -1,0 +1,92 @@
+Development notes. Checks named below as Python scripts were development checks not included here; the repo's checks are
+in C: prove-cpu/fold_prove.c (verdicts, GMP) and check/gmp_check.c (residues, GMP).
+
+proth-gpu-metal-general v1.1 (11-29-2026)
+The fold_prove test for N = k*b^n + 1 (any base b; built for b = 78) with the one big power on the Apple Silicon GPU (Metal).
+Native Mac. Free software (MIT, see LICENSE at the repo root).
+
+WHAT IT DOES
+  Same test as fold_prove.c (Pocklington 1914, F = b^n, needs b^n > k):
+    x = a^((N-1)/b) mod N, a = 3 first; composite if x^b != 1; else gcd(x^(b/p) - 1, N) = 1 for every prime p | b
+    (2, 3, 13 for b = 78); the next a if a gcd fails; PRIME when every p has a witness.
+  The GPU computes x = a^E mod N, E = k*b^(n-1), for a whole batch of seats (different k and n in one batch are fine).
+  The tail (x^b and the gcds) runs on the CPU with GMP, line for line the fold_prove.c loop. Seats that still need a
+  witness after a = 3 (only primes: a composite fails x^b = 1 at a = 3) go back to the GPU with their next a, as a batch,
+  until done: the same a sequence as fold_prove (3, 4, 5, ... < 200, skipping a with gcd(a, N) > 1).
+  Note: base 3 alone almost never finishes a prime (78 = 2*3*13): of the 841 primes k*78^n+1 with k < 400, n < 40,
+  fold_prove's last base was 3 for 13, 5 for 431, 7 for 197, 11 for 92, up to 53. So a PRIME costs several powers
+  (fold_prove: 4804 s for the known prime vs about 2288 s for a composite); composites cost exactly one.
+  Output lines are the same as fold_prove: "k n PRIME|composite|undecided seconds" (seconds = batch wall time / seats).
+
+WHAT CHANGED IN v1.1 (same test, same output; about 2x faster per seat)
+  Profile of v1.0 at n = 100,100, B = 64: transforms 4.84 of 5.47 ms per step (89%), carries 0.21 ms (4%).
+  So the gain had to come from fewer / smaller transforms. v1.0 did 3 linear products per step at length 2L
+  (R = 2^(b*s), 6 transforms of 2^16). v1.1 uses Montgomery with R = M1 = 2^H - 1, H = b*L, L = transform length
+  (one b-bit digit per point). Mod M1 a product is a cyclic convolution of length L; mod M2 = 2^H + 1 it is a
+  negacyclic one (inputs weighted by psi^j, psi^L = -1). Per step, all at length L:
+    x^2 mod M1 (cyclic) and x^2 mod M2 (negacyclic, kept in the transform domain);
+    m = (x^2 mod M1) * N' mod M1, N' = -1/N mod M1 (cyclic; N' transformed once per batch);
+    U = x^2 + m*N = 0 mod M1, and q = U/M1 is read mod M2: M1 = -2 mod M2, so q = U * 2^(H-1) mod M2
+      = -2^(b-1) * U * X^-1 (X = 2^b): a scale by 2^(b-1) with local carries and a one-digit negacyclic rotation,
+      done inside the last carry kernel; no division, no carry scan.
+    x' = c*q (c = a when the exponent bit is 1, else 1), applied as an integer on q's digits in the same kernel,
+      so transform coefficients never carry c: |coefficient| <= 2*L*D^2 < p/2, D = 2^(b-1) + 32. That allows
+      24-bit digits at L = 2^15 for every seat up to n = 125,000 (H = 786,432 bits >= 785,683 + slack).
+  7 transforms of 2^15 per step instead of 6 of 2^16. Seats whose N shares a factor with M1 (never a q1e10 survivor
+  in practice; common for random small test k, since 2^H - 1 has many small factors) have their power done on the
+  CPU with mpz_powm (a note goes to stderr). Mixed n in one batch was already one GPU pass (shorter exponents are
+  aligned at the top; the leading steps square Montgomery 1), and 64 consecutive survivors span only about 10-15 n,
+  so the per-seat-Prm mixed batching from proth-gpu-metal v4 would save under 0.1% here and was not added.
+  Tried and dropped (no gain beyond timing noise): tile 2^9 / 2^11 / 2^12 instead of 2^10; a compact twiddle table.
+  Why exact: q = (x^2 + m*N)/M1 is an integer; |x| < 2^(b*J)/4 (J digits, b*J >= bits(N) + bits(amax) + 4,
+  H >= b*J + bits(amax) + 3) gives |x'| < 2^(b*J)/16, far below M2/2, so x' is the unique value its loose
+  negacyclic digits spell. Every coefficient is below p/2 so every product is read exactly.
+  Checks on every step (any failure: exit code 3, "result not trusted"): every digit of x^2 mod M1, of m and of x'
+  is range-checked, and x' digits at and above J must be exactly 0 (a wrong m or wrong x^2 mod M1 makes q a random
+  residue mod M2 and fails this with overwhelming odds; at n = 125,000 there are 30 such digits per seat).
+
+FILES
+  fold_prove_gpu.m                    the whole program (Objective-C host + Metal kernels compiled at run time)
+  build.sh                            build (Xcode command line tools + Homebrew gmp)
+  run-prove-gpu_v1.1_11-29-2026.sh    drop-in runner (below)
+  verify.py                           checks: "python3 verify.py residues [count at n=25000]" and "python3 verify.py verdicts"
+  verify-residues-output_v1.1_11-29-2026.txt, verify-verdicts-output_v1.1_11-29-2026.txt   check output
+  realsize-seats64_v1.1_11-29-2026.txt + realsize-output64_* + realsize-time64_*   64 real seats n ~ 100,100 (vs v1.0 verdicts)
+  realsize-seats64-n125k_v1.1_11-29-2026.txt + realsize-output64-n125k_* + realsize-time64-n125k_*   64 real seats n ~ 125,000
+  realsize-prime-output_v1.1_11-29-2026.txt   117079*78^99186+1
+
+RUN
+  ./build.sh
+  ./fold_prove_gpu 78 [B] < kn-lines          B seats per GPU pass (default 64, at most 64)
+  ./fold_prove_gpu --x 78 [B] < kn-lines      prints "k n hex(3^((N-1)/78) mod N)" for checking
+  ./fold_prove_gpu --bench 78 n steps [B]     ms per step
+  Runner: ./run-prove-gpu_v1.1_11-29-2026.sh survivors-file results-file [B=64] [also-skip-file ...]
+    reads "k n" lines in file order, skips seats already in results-file (and in every also-skip-file), appends
+    "k n PRIME|composite|undecided seconds" to results-file after each batch, and any PRIME (with the date) to
+    FOUND-gpu-s78_v1.1_11-29-2026.txt next to the results file. Stopping it loses only the batch in progress.
+
+MEASURED / VERIFIED: see the end of this file (v1.1); v1.0's numbers are in the v1.0 folder.
+
+
+MEASURED 11-29-2026 (M4 Max; the GPU is shared with another tab's benchmarks, so paired runs, v1.0 then v1.1)
+  --bench 78 n 2000 64 (s/seat for the full power, bench-paired_v1.1_11-29-2026.txt):
+    n = 100,100   v1.0 41.3 / 42.2   v1.1 24.9 / 25.6   (1.65x)
+    n = 125,000   v1.0 53.4 / 53.7   v1.1 31.9 / 33.3   (1.64x)
+  Profile v1.1 at n = 100,100: transforms about 2.7 ms of 2.9-3.3 ms per step, carries 0.34 ms.
+  End to end, 64 real seats n = 100,100-100,1xx, B = 64: 2266.8 s = 35.4 s/seat (11.9 CPU-seconds total);
+    the v1.0 production run logged 55.2 s/seat for the same seats (1.56x).
+  End to end at n = 125,000 (64 seats, realsize-seats64-n125k_v1.1_11-29-2026.txt): not run yet (time cap);
+    expected from the paired bench: about 33-40 s/seat (v1.0 about 53-69).
+  117079*78^99186+1 alone (B = 1): 268.6 s (v1.0: 283 s). B = 1 is latency-bound; the gain is in full batches.
+
+VERIFIED 11-29-2026 (this build)
+  (1) x = 3^((N-1)/78) mod N vs gmpy2.powmod (verify-residues-output_v1.1_11-29-2026.txt): n = 500: 120/120,
+      n = 3000: 100/100, n = 25000: 4/4 (all 4 on the GPU path). 42 of the 120 and 33 of the 100 small seats share a
+      factor with M1 and are powered on the CPU (stderr note); the rest ran on the GPU.
+  (2) verdicts vs fold_prove 78 (CPU, prove-cpu/): 364/364 identical (57 PRIME, 299 composite, 8 undecided)
+      (verify-verdicts-output_v1.1_11-29-2026.txt).
+  (3) 117079*78^99186+1 -> PRIME (realsize-prime-output_v1.1_11-29-2026.txt).
+  (4) 64 real seats with n >= 100,100 from the v1.0 GPU results: 64/64 identical verdicts (all composite)
+      (realsize-output64_v1.1_11-29-2026.txt).
+  Exit code 0 in every run (no check failure).
+  Debug hooks left in the code: env STEPS=k (stop the power after k steps), DUMP=file (raw buffers after the power).

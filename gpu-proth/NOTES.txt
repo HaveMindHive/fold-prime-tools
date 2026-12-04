@@ -1,0 +1,325 @@
+Development notes for proth_gpu (versions v1 to v5.2). The development checks named below were run with Python scripts that
+are not part of this repo; the repo's checks are in C: prove-cpu/cpu_proth.c (verdicts) and check/gmp_check.c (residues).
+
+proth-gpu-metal v5.2 (12-01-2026)
+Proth primality proof for N = k*2^n + 1 on the Apple Silicon GPU (Metal). The whole squaring loop stays on the GPU.
+Native Mac. Free software (MIT, see LICENSE at the repo root).
+Same command line, same input and same output lines as v4 (--batch, --mixed, --residue, --bench, k n): runners can swap binaries.
+(--bench adds "planes=2|3" to its line and prints the transform digit size.)
+
+WHAT IT DOES
+  N = k*2^n + 1 (k odd, k < 2^n) is prime exactly when a^((N-1)/2) = -1 (mod N),
+  for a base a with Jacobi(a, N) = -1 (Proth 1878). The base is chosen like prove-cpu/cpu_proth.c:
+  start at 3, step to the next prime until Jacobi = -1. A perfect-square N is not prime (no such base exists).
+  (N-1)/2 = k*2^(n-1), so the work is x = a^k mod N, then n-1 squarings mod N, with the strand reduction k*2^n = -1.
+
+WHAT CHANGED IN v5.2 (fewer bytes per squaring)
+  The v5.1 profile showed the squaring is limited by memory traffic, so v5.2 moves fewer bytes:
+  1. A third prime P3 = 63*2^25 + 1 = 2113929217 (with P1 = 15*2^27 + 1, P2 = 127*2^24 + 1; M = P1*P2*P3 = 2^92.873).
+     Mode B: three residue planes, and each transform value carries TWO b-bit digits (D = d0 + d1*2^b, 32..46 bits),
+     so the transform is half as long for the same digits: 3 planes x S/2 = 1.5*S values instead of 2*S.
+     The strand reduction still works on b-bit digits, unchanged from v5.1. In mode B the carry kernel
+     (a) recombines the three residues of each product coefficient exactly into a signed 128-bit number,
+     (b) splits it into five b-bit pieces, piece u of coefficient i landing on digit position 2i + u (an exact rewrite),
+     (c) runs the v5.1 carry rounds and reduction on b-bit digits, and (d) joins digit pairs back into transform values.
+     Mode A is the v5.1 layout (two planes, one digit per value).
+  2. Layout per n: for each mode the smallest transform S then smallest b allowed by its exactness bound; then the mode
+     with fewer values per seat (3*S_B vs 2*S_A). layout_v52.py mirrors the pick and lists where it changes.
+     Mode B wins on most of the n range; it loses wherever mode B would need more than about 39-bit values for the
+     smaller S. 100k digits (n = 332193) is one of those places: S = 2^14 needs 41-bit values, and 2*Lt*DB^2 = 2^96 > M.
+     So at n = 332193 v5.2 runs mode A (S = 2^15, b = 21, as v5.1) and gains only from items 3 and 4.
+       mode A windows (small k): n 154-206, 506-574, 1155-1310, 2499-2782, 5187-5726, 10060-11614, 20300-23390,
+       40780-46942, 81740-94046, about 155500-188400, about 312000-360900 (100k digits), about 623000-720800. Mode B elsewhere.
+  3. v5.0's skip of the always-zero upper half of y (folded in): the first forward stage does not read it, and the carry
+     kernel writes only transform values 0 .. S/2-1.
+  4. The tile kernel takes the largest tile whose NP planes fit 32 KB of threadgroup memory (2^12 in mode A, 2^11 in mode B).
+     When that is the whole transform, the squaring is tile + carry, 2 passes, no register passes at all.
+  5. Carry kernel: the A1 = z >> 2n gather reads z digits in runs of 8 (was one digit at a time); mode B streams the
+     coefficient pieces through 5 accumulators (no per-thread piece arrays). Tuning knobs (env, no effect on results):
+     PROTH_PLANES=2|3 (force mode A|B), PROTH_TILE, PROTH_LEVELS (default 3), PROTH_DPT=4|8|16 (digits per carry thread, default 8).
+
+  EXACTNESS (also in the comment block at the top of proth_gpu.m)
+    Digits d_j are in [-16, 2^b + 16] (range-checked on every squaring; a failure stops with exit code 3, "result not trusted").
+    Mode A: unchanged from v5.1, S*(2^b+16)^2 < P1*P2/2.
+    Mode B: y has L digits = Lt = ceil(L/2) transform values D_J = d_2J + d_(2J+1)*2^b with |D_J| <= DB = (2^b+16)(2^b+1).
+      Each product coefficient has at most Lt terms, |c_i| <= Lt*DB^2; the pick requires 2*Lt*DB^2 < M (128-bit integers),
+      so c lies in (-M/2, M/2). No wrap: S >= 2*Lt + 4. 2^ls divides P - 1 for all three primes for ls <= 24.
+    Recombination (exact): x1, x2, x3 = c mod P1, P2, P3; h2 = (x2 - x1)/P1 mod P2; v12 = x1 + P1*h2 = c mod P1*P2;
+      h3 = (x3 - v12)/(P1*P2) mod P3; v = v12 + P1*P2*h3 in [0, M) equals c mod M; c = v, or v - M when v > M/2.
+      (All divisions here are multiplications by the inverse mod the prime, done as Montgomery multiplications; the
+      constants are checked on the host at start.)
+    Pieces: c = p0 + p1*2^b + p2*2^2b + p3*2^3b + p4*2^4b, p0..p3 in [0, 2^b), p4 = c >> 4b signed (|p4| < 2^28, b >= 16).
+      Coefficient i sits at bit 2bi, so the b-bit position m receives at most 3 pieces (u = m - 2i in {0..4}): below
+      3*2^b + 2^28, small for the two local carry rounds. The highest position is 2L, so z digits reach 2L + 3: the A1
+      gather reads up to top = 2L + 4 in mode B (2L + 2 in mode A).
+    Output: D mod P = (d0 mod P) + (d1 mod P)*2^b mod P (one Montgomery multiply by 2^b*2^32 mod P); at the end the CPU
+      reads D back from planes P1, P2 (|D| < 2^48 < P1*P2/2).
+
+  BYTES MOVED PER SQUARING PER SEAT (computed, layout_v52.py: every pass reads and writes its planes once, skips as coded)
+    n = 33,220:   v4 254.6 KiB (S = 2^12, 8-byte values)   v5.1 254.6 KiB (2^12, 2 planes)   v5.2 71.0 KiB (mode B, 2^11, tile only)
+    n = 332,193:  v4 3063.3 KiB (6 register passes)        v5.1 2039.3 KiB (2 register passes)  v5.2 1783.3 KiB (mode A + zero-half skip)
+    (x 64 seats: v4 about 196 MB per pass at 100k digits, as the v5.1 profile found.)
+
+  6. Tile and register-pass defaults (measured on the quiet GPU, n = 332193, ms per squaring per seat): the largest tile that
+     fits 32 KB (2^12 in mode A) with ONE 3-level register pass each way: 0.0109-0.0111; v5.1's default (tile 2^10, 5 levels per
+     pass) 0.0142; 3 levels + tile 2^10 0.0114; 4 levels + tile 2^10 0.0145. 4- and 5-level passes (16, 32 values per thread)
+     are slow, so v5.2 uses 3 levels per pass.
+
+  FINDING: the squaring is NOT memory-bound when the GPU is quiet. The v5.1 profile was taken with 3 live provers on the GPU.
+  In this session the GPU went quiet (run-to-run spread under 2%), and there v4 (3.06 MB per squaring per seat) beat v5.1
+  (2.04 MB) at 100k digits: 0.0115 vs 0.0137 ms. Kernel shares, v5.2 first build, quiet, n = 332193: register passes 0.006,
+  tile 0.006, carry 0.0017 ms per squaring per seat. So time follows passes, threads per pass and register pressure more
+  than bytes. Fewer bytes still help (mode B at n = 200000), but bytes alone do not predict the time.
+
+  BENCH (bench_v52.py, bench-v52-output.txt, --bench B = 64, alternating v4 / v5.1 / v5.2, GPU quiet in this run,
+  load 81-94 from CPU jobs, every run match=yes vs GMP), ms per squaring per seat, min / median:
+    n = 33,220   16 runs  v4 0.00151 / 0.00153   v5.1 0.00144 / 0.00146   v5.2 0.00142 / 0.00145 (mode B, S = 2^11)
+                          v5.2 vs v4 1.06x, vs v5.1 1.01x (flat: 3.6x fewer bytes but not faster; something else limits here)
+    n = 200,000   6 runs  v4 0.01126 / 0.01142   v5.1 0.01349 / 0.01355   v5.2 0.00878 / 0.00878 (mode B, S = 2^14)
+                          v5.2 vs v4 1.30x, vs v5.1 1.54x
+    n = 332,193  12 runs  v4 0.01146 / 0.01151   v5.1 0.01368 / 0.01406   v5.2 0.01083 / 0.01097 (mode A, S = 2^15)
+                          v5.2 vs v4 1.05x, vs v5.1 1.28x
+    (A first v5.2 build with v5.1's tile/levels defaults measured 0.01388 / 0.01393 at n = 332193, slower than v4: item 6 is
+    where the 100k-digit gain comes from, not the third prime.)
+
+VERIFIED 12-01-2026 (verify_v52.py, verify-v52-output.txt, final build): 1740/1740 seats identical to the gmpy2 Proth test
+  (same base choice: 3, then next prime until Jacobi = -1), 0 mismatches:
+    200 known primes 3^b*2^n+1 and 170 known odd-k primes (k up to 127 bits), found first with gmpy2: all PRIME;
+    both sides of every v5.2 layout change (transform size or mode) up to n = 100000 (n-2 .. n+1), for k < 2^28 (18 changes)
+      and for 3^18..3^60 (18 changes);
+    300 random 3^b / odd k up to 128 bits, n 68..11991, --mixed B = 64, the n <= 4000 ones again with B = 7, and all 300
+      again with mode A forced and with mode B forced (every n in both modes);
+    --batch at n = 777, 5003, 20011, 33220 with B = 64 and B = 5.
+    Last: 480699*2^332193+1 PRIME and 72821*2^332193+1 PRIME (one --batch pass, 39 s; v5.1 took 138 s under load),
+      6 neighbours COMPOSITE.
+  The first v5.2 build (before item 6) also passed the same script: 1738/1738, both 100k-digit primes PRIME.
+
+NOT DONE / NEXT
+  - 100k digits stays in mode A: halving the transform there needs 41-bit values, past the three-prime bound. A fourth
+    prime gives the room but moves the same bytes as mode A. A transform of length 5*2^12 or 3*2^13 (radix-3/5 stage,
+    primes with 3 or 5 dividing P - 1) would fit n = 332193 in mode B with about 6% fewer values; not tried.
+  - n = 33220 is flat across v4 / v5.1 / v5.2 at about 0.00145 ms; the limit there is not bytes. Not profiled further.
+  - Mode B carry is about 1.6x mode A's per seat (128-bit recombination per coefficient, windows overlap 2.5x).
+  - Bench at 100k digits again when the 3 live provers run, to see if the order holds under contention.
+
+FILES
+  proth_gpu.m        the whole program (Objective-C host + Metal kernels compiled at run time)
+  build.sh           build script
+  layout_v52.py      mirror of the layout pick + bytes-per-squaring model (python3 layout_v52.py prints both)
+  verify_v52.py      check vs gmpy2 Proth (output: verify-v52-output.txt)
+  bench_v52.py       v4 / v5.1 / v5.2 alternating --bench (output: bench-v52-output.txt)
+  proth_gpu.py       Python front end: proth((k, n)) and proth_batch(ks, n, B); n < 64 done with gmpy2
+  demo-k-100k.txt    64 k values at n = 332193 (v4 demo)
+
+BUILD (needs Xcode command line tools and Homebrew gmp: brew install gmp)
+  ./build.sh
+
+RUN
+  ./proth_gpu 711 500                          -> "711 500 PRIME 5 0.03"  (k n result base seconds)
+  ./proth_gpu --batch 332193 64 < ks.txt       one k per line (odd, k < 2^128), 64 seats per GPU pass, one output line per k
+  ./proth_gpu --mixed 64 < seats.txt           lines 'k n' (any n >= 64), output 'k n PRIME|COMPOSITE base seconds' per seat, in n order
+                                               (seats grouped by transform size and mode)
+  ./proth_gpu --residue 1027 332193 1000       hex residue after 1000 squarings (for checking)
+  ./proth_gpu --bench 332193 1000 64 [k0]      ms per squaring per seat on the GPU (64 seats) vs GMP on one core, match check
+  python3 verify_v52.py                        full check vs gmpy2
+  python3 bench_v52.py 332193 1000 16          v4 / v5.1 / v5.2 alternating
+  Limits: 64 <= n < 2^31 (S <= 2^24), odd k < 2^128 and k < 2^n.
+
+CREDITS
+  Method, strand walk and this prover: Turaq Rayn-McLean. The strand reduction as written here (x = A*2^n + B,
+    A = k*c + d gives x = B + d*2^n - c mod N: shifts and one small division, no big division) and its y = x/k GPU form.
+  Arithmetic building blocks used (no code copied):
+  F. Proth (1878), the primality theorem.
+  J. M. Pollard (1971), "The fast Fourier transform in a finite field" (the NTT).
+  A. Schonhage and V. Strassen (1971), big-number multiplication by transforms.
+  J. W. Cooley and J. W. Tukey (1965), W. M. Gentleman and G. Sande (1966): the two butterfly orders used here.
+  P. L. Montgomery (1985), "Modular multiplication without trial division".
+  H. L. Garner (1959), the mixed-radix form of residue recombination used in the carry kernel.
+  The 31-bit primes 15*2^27 + 1 and 127*2^24 + 1 (BabyBear, KoalaBear in zero-knowledge provers); 63*2^25 + 1 (v5.2).
+  GMP, the GNU Multiple Precision library (LGPL), linked for the CPU side.
+  George Woltman (gwnum, Prime95), Jean Penne (LLR), Pavel Atnashev (PRST): x86 tools; this prover is a native alternative on the Mac.
+
+(v5.1 README follows from "WHAT CHANGED IN v5.1")
+WHAT CHANGED IN v5.1 (squaring transform on 32-bit integers)
+  Goal: Apple GPUs multiply 32-bit integers natively, but emulate 64-bit multiply and mulhi(ulong) with several
+  instructions. v4's transform ran over p = 2^64 - 2^32 + 1 with ulong multiplies.
+  1. The transform now runs twice, once mod P1 = 15*2^27 + 1 = 2013265921 and once mod P2 = 127*2^24 + 1 = 2130706433,
+     with 32-bit Montgomery multiplication: lo = a*b, hi = mulhi(a, b), m = lo * P^-1 (mod 2^32), result = hi - mulhi(m, P)
+     (+P if negative). That is 4 native 32-bit multiplies per field multiply. Twiddles are stored in Montgomery form;
+     the pointwise square multiplies by (1/S)*2^64 mod P so the result comes out in plain form.
+  2. Each seat holds two planes of S values (residues mod P1, then mod P2): 2 x 4 bytes = the same 8 bytes per
+     coefficient as v4, so the same buffer sizes. The carry + strand reduction kernel reads both residues of each
+     coefficient and recombines them exactly (below), then runs unchanged (same 64-bit carry rounds, same strand
+     reduction k*z = k*B - A0 + q - rho*2^n, same q/rho division); it writes each new digit into both planes.
+  3. Recombine the residues: x1 = c mod P1, x2 = c mod P2, h = (x2 - x1) * P1^-1 mod P2 (one Montgomery multiply by
+     P1^-1 * 2^32 mod P2), then v = x1 + P1*h is in [0, M) with M = P1*P2 and v = c mod M; c = v, or v - M when v > M/2.
+  4. Exactness bound (also in the comment block at the top of proth_gpu.m). Digits are in [-16, 2^b + 16] (range-checked
+     on every squaring; any failure stops with exit code 3, "result not trusted"), so with D = 2^b + 16 each product
+     coefficient has at most L <= S/2 terms and |c| <= L*D^2 < S*D^2. pick() requires S*D^2 < M/2 = 2^60.896, so c lies
+     in (-M/2, M/2) and is read back exactly. (v4: S*D^2 < 2^62.) The bound is 1.1 bits tighter than v4, so at a few n the
+     layout can differ from v4; results are the same. 100k digits: S = 2^15, b = 21, S*D^2 = 2^57.0. S <= 2^24 (the
+     power of 2 in P2 - 1), so n up to about 1.3e8 at b = 16; v4 allowed larger n on paper.
+  5. Tile kernel: both planes of a tile in one threadgroup (2 x 1024 uint = 8 KB, as v4). One plane per threadgroup
+     doubled the barrier count and was slower than v4's tile.
+  6. Register passes: 5 transform levels per pass by default (32 uint values per thread; v4 used 3 with ulong), so at
+     100k digits the 5 outer levels each way take 1 pass instead of 2: 4 memory passes per squaring instead of 6.
+     Tuning knobs (env, no effect on results): PROTH_LEVELS=1..5 (levels per register pass), PROTH_TILE=1..12 (log2 tile).
+
+  PROFILE (v4, n = 332193, B = 64, ms per GPU pass of 64 seats; kernels switched off by a mask in a scratch copy,
+  GPU shared with 3 live prover jobs, min over alternating runs):
+    whole squaring 1.83    outer register passes (fwd+inv) 0.58-0.62    tile (10 levels + square + 10 levels) 0.40-0.68
+    carry + strand reduction 0.216
+    So the transform is about 80% of the time and carry + reduction about 12%: the transform was the right target.
+  But: in uncontended moments v4 and v5.1 (3 levels per pass) both reached 0.75 ms per pass (64 seats x 2^15 x 8 bytes
+  read + written about 6 times = about 200 MB per pass, about 270 GB/s). The squaring at 100k digits is limited by
+  memory traffic, not by the 64-bit multiplies, and the 32-bit form moves the same bytes.
+
+  BENCH (bench_v51.py, bench-v51-output.txt, --bench B = 64, 8 alternating runs v4 / v5.1, GPU shared with 3 live
+  prover jobs, all match=yes vs GMP), ms per squaring per seat:
+    n = 33,220    v4 min 0.00505 median 0.00750    v5.1 min 0.00473 median 0.00706    (1.06x median)
+    n = 332,193   v4 min 0.02897 median 0.03872    v5.1 min 0.03402 median 0.03681    (1.05x median, min 0.85x)
+  Result: no reliable speedup. About 5% at the median, inside the run-to-run noise (runs vary up to 2x with the other
+  GPU jobs). Earlier tuning runs (scratch, 25 reps of 200 squarings, n = 332193) had v5.1 with 5 levels per pass at
+  median 1.75 vs v4 2.51 ms per pass, but the final alternating bench above did not repeat that. Read it as: v5.1 is
+  as fast as v4 and exact, and frees registers. It is not yet the speedup.
+
+  VERIFIED 12-01-2026 (verify_v51.py, verify-v51-output.txt): 1044/1044 seats identical to the gmpy2 Proth test (same base
+  choice: 3, then next prime until Jacobi = -1), 0 mismatches:
+    200 known primes 3^b*2^n+1 and 165 known odd-k primes (k up to 127 bits), found first with gmpy2: all PRIME;
+    every v5.1 transform-size boundary up to n = 23392 (n-2 .. n+1), for k < 2^28 and for 3^18..3^60;
+    300 random 3^b / odd k up to 128 bits, n 75..11971, --mixed B = 64, and the n <= 4000 ones again with B = 7;
+    --batch at n = 777, 5003, 20011, 33220 with B = 64 and B = 5.
+    Last: 480699*2^332193+1 PRIME and 72821*2^332193+1 PRIME (one --batch pass, 138 s), 6 neighbours COMPOSITE.
+  An earlier full run (verify-v51-output-run1.txt, 14 odd-k primes only) gave 889/889 and both 100k-digit primes PRIME.
+
+  NOT DONE / NEXT
+    - A real speedup needs fewer bytes per squaring, not cheaper multiplies. With three 31-bit primes (M about 2^92)
+      the digits could be about 36-38 bits instead of 21, so half as many digits and a transform half as long:
+      12 bytes per coefficient over S/2 = 6 bytes per S, vs 8 now (about 25% less traffic). That needs the carry
+      kernel to handle coefficients up to 2^91 (128-bit carry rounds). Not started.
+    - Merge with v5.0 (no zero padding) when that is verified; both change the transform, the carry kernel is shared.
+    - The v4 scripts verify.py, verify_bigk.py, verify_mixed.py, bench_mixed.py are kept and run against this folder's
+      binary, but were not re-run for v5.1 (verify_v51.py covers their cases). Their old outputs stay in the v4 folder.
+
+WHAT CHANGED IN v4 (--mixed: seats with different n in one GPU pass)
+  1. The carry + strand reduction kernel reads one Prm per seat from a buffer (was one Prm for the whole pass).
+     S, ls and b are shared; each seat has its own n, s, r, s2, r2, L, top, nq, nr. Transform kernels unchanged.
+  2. --mixed reads 'k n' lines, sorts seats by n, groups consecutive seats with the same transform size S
+     (one gpu_init per group, layout b of the largest n in the group), B seats per pass. A smaller n at that b has
+     fewer digits L, so S >= 2L + 4 and the coefficient bound still hold (checked per seat).
+  3. All seats in a pass square together. When the next seat (in n order) reaches its n-1 squarings the GPU drains,
+     that seat is read out and printed, and the pass goes on; finished seats keep squaring (wasted, harmless) until
+     the largest n in the pass is done. Waste per pass = sum(n_max - n_i); sorting by n keeps it small.
+  Verified 11-29-2026 (verify-mixed-output.txt): 737/737 seats identical, 0 mismatches, vs gmpy2 Proth (same base choice) and
+    proth_fast.proth: 243 known primes 3^b*2^n+1 (b <= 60) found first with gmpy2 (n 508..5168), all PRIME on the GPU;
+    random 3^b and odd k < 3^60 at n 516..11994; n 11500..11698 across the 1024/2048 transform boundary; B = 64 and B = 7.
+  Measured 11-29-2026 (bench-mixed-output.txt, M4 Max shared with other GPU/CPU jobs, load 38-70), 64 seats k = 3^b on 41 n values:
+    n 9960..11959:  v3 one --batch per n 96.8 / 95.8 s,  v4 --mixed 7.24 / 7.19 s   (13.3x)
+    n 33220..33419: v3 one --batch per n 344.6 s,        v4 --mixed 19.16 s          (18.0x)
+  4. Single-n modes fill every seat's Prm with the same values: same results, same speed (--bench 33220 within noise).
+
+WHAT CHANGED IN v3 (large k: odd k < 2^128, so k = 3^b up to b = 80; was k < 2^28, b <= 17)
+  Same kernels, same transform, same y = x/k strand reduction; only the carry + reduction kernel and the k handling changed.
+  1. k*B is now a short digit convolution: k is split into b-bit limbs k_t and digit j gets sum_t k_t * B_(j-t).
+     Every term is below 2^(2b+1), so the carry rounds see the same small values for any k (v2 needed k*digit < 2^63).
+  2. A1 = z >> 2n is gathered as a 320-bit two's-complement number (exact mod 2^320, true value below (k+1)^2 < 2^257),
+     and q, rho = floor-divmod(A1, k) is done by bit-serial division on 2-word k. When A1 and k fit in 63 bits the
+     v2 native 64-bit division runs instead, so small k costs what it did.
+  3. q (signed, top digit carries the sign) is added on digits 0 .. nq-1 and rho*2^n subtracted on digits s .. s+nr-1,
+     instead of one digit each. y keeps L = s + max(6, ceil(kbits/b) + 4) digits: the v2 layout (s + 6) for k < 2^28.
+  4. Three carry kernels: carry1 (k < 2^28), carry2 (k fits 2 limbs) and carry8 (up to 8 limbs = 128 bits at b = 16);
+     the batch reads all k first and picks the layout from the largest k. Per-squaring digit range checks unchanged.
+  5. k < 2^28 runs carry1: whole k times a digit and the native A1 / k, the v2 code path (same speed).
+  Measured 11-29-2026 (M4 Max, GPU shared with another proth job, load 55-70), n = 33,220, B = 64, 5000 squarings,
+  6 alternating runs each, ms per squaring per seat (min / median):
+    v2 k < 2^28: 0.00741 / 0.00796     v3 k < 2^28: 0.00740 / 0.00808
+    v3 k = 3^30: 0.00874 / 0.00948     v3 k = 3^40: 0.00873 / 0.00940   (about +18%; all match=yes vs GMP)
+  Bound: k < 2^128 comes from the 2-word k in the division and the 8-limb carry kernel; both are compile-time sizes
+  (KS, carry8, divk) and can be widened if bigger k is ever needed. k < 2^n is also required (Proth).
+
+WHAT CHANGED IN v2 (all on the GPU, no CPU round trip per squaring)
+  1. The GPU holds y = x/k (mod N) instead of x. With z = y^2 = A1*2^(2n) + A0*2^n + B and A1 = q*k + rho,
+     the strand reduction k*2^n = -1 used twice gives
+         k*z = k*B - A0 + q - rho*2^n   (mod N)
+     and k*z = x^2/k, which is exactly y for x^2. So the big division by k (sequential) is gone; what is left is
+     digit-parallel work plus ONE small 64-bit division (A1 by k, A1 < 2^61). x = k*y mod N only at the end, on the CPU.
+  2. Carries run on the GPU as two local carry rounds per pass (every digit looks at its 3 neighbours below).
+     Digits stay "almost carried" (each in [-16, 2^b + 16]), the value is exact at every step; full carrying happens
+     once at the end. Every digit is range-checked on every squaring; a failed check stops with exit code 3
+     ("result not trusted").
+  3. Bigger digits: 21 bits instead of 16 at 100k digits, so the transform is 2^15 instead of 2^16 per seat.
+     The digit size is picked per n: smallest transform size S, then smallest digit size b, with
+     S >= 2L + 4 (no wrap-around) and S * (2^b + 16)^2 < 2^62 (every product coefficient stays below p/2, so it is read exactly).
+  4. Fewer passes per squaring: up to 3 transform levels per pass in registers; the inner 10 levels, the pointwise square and
+     the inverse inner 10 levels in one threadgroup-memory kernel (tile 1024 measured best: 10 beat 9, 11 and 12);
+     one fused kernel does carry + reduction + carry for 8 digits per thread. 5 GPU passes per squaring at 100k digits.
+  5. Batch of 64 seats by default; squarings are queued 256 per command buffer, 2 buffers in flight. The CPU is idle
+     during a run (2.1 s CPU for a whole 64-seat 100k-digit batch).
+  Transform (v2..v4): exact NTT over p = 2^64 - 2^32 + 1 (Gentleman-Sande forward, Cooley-Tukey inverse).
+  Tried and dropped: 8-values-per-thread register tile of 4096 (slower), 64-bit mulhi form of the field multiply (no change).
+
+FILES
+  verify_v51.py      v5.1 check vs gmpy2 Proth (output: verify-v51-output.txt)
+  bench_v51.py       v4 vs v5.1 --bench, alternating (output: bench-v51-output.txt)
+  proth_gpu.m        the whole program (Objective-C host + Metal kernels compiled at run time)
+  build.sh           build script
+  proth_gpu.py       Python front end: proth((k, n)) and proth_batch(ks, n, B); n < 64 done with gmpy2
+  verify.py          checks against proth_fast.proth and gmpy2 (output: verify-output.txt)
+  demo-k-100k.txt    64 k values at n = 332193 (v4 demo; its outputs are in the v4 folder)
+
+BUILD (needs Xcode command line tools and Homebrew gmp: brew install gmp)
+  ./build.sh
+
+RUN
+  ./proth_gpu 711 500                          -> "711 500 PRIME 5 0.03"  (k n result base seconds)
+  ./proth_gpu --batch 332193 64 < ks.txt       one k per line (odd, k < 2^128), 64 seats per GPU pass, one output line per k
+  ./proth_gpu --mixed 64 < seats.txt          lines 'k n' (any n >= 64), output 'k n PRIME|COMPOSITE base seconds' per seat, in n order
+  python3 verify_mixed.py                      --mixed vs gmpy2 and proth_fast (output: verify-mixed-output.txt)
+  python3 bench_mixed.py 9960 11959 2          v3 one call per n vs v4 --mixed, 64 seats k = 3^b (output: bench-mixed-output.txt)
+  ./proth_gpu --residue 1027 332193 1000       hex residue after 1000 squarings (for checking)
+  ./proth_gpu --bench 332193 1000 64           ms per squaring per seat on the GPU (64 seats) vs GMP mpz_mod on one core, match check
+  python3 proth_gpu.py                         self-check of the Python front end
+  python3 verify.py                            full check vs the CPU reference
+  Limits: 64 <= n < 2^31, odd k < 2^128 and k < 2^n.
+  ./proth_gpu --bench 33220 2000 64 205891132094649   bench with seats k0, k0+2, ... (here k0 = 3^30)
+  python3 verify_bigk.py                       large-k check vs proth_fast and gmpy2 (output: verify-bigk-output.txt)
+
+VERIFIED (11-29-2026, M4 Max, while the 15-worker CPU strand walk and a Lean build were running)
+  python3 verify.py (verify-output.txt):
+    n=500: 210 seats, 10 prime, known primes: [True x10]   (selftest primes 711 1005 1813 2401 2451 2713 3751 4141 5013 5131)
+    n=3322: 205 seats, 6 prime, known primes: [True x5]    (selftest primes 27 5115 6343 6427 7105)
+    seats identical: 415/415 with proth_fast.proth; known primes also re-run in the last 5 seats of a full 64-seat pass
+    residue k=1027 n=332193 after 1000 squarings: IDENTICAL (100004 digits, low 64 bits 51b4645cd0c61f55) vs gmpy2
+  python3 proth_gpu.py: ok (includes 9 and 49 as perfect squares -> False, 13 and 17 -> True)
+  64 real seats at n = 332193 in one batch (demo-100k-output.txt):
+    480699 332193 PRIME 7      (100,006 digits, the prime proved 11-29 by three tests)
+    63 k's from done-k_v1.0_11-28-2026.txt (proved composite on the CPU by proth_fast): all COMPOSITE
+  Every --bench line: match=yes (GPU seat 0 vs GMP after the same squarings), n = 33,220 / 332,193 / 3,321,928.
+
+MEASURED 11-29-2026 (M4 Max, under load from the CPU walk + Lean build)
+  ms per squaring per seat              v1 GPU B=16   v2 GPU B=1   v2 B=16   v2 B=32   v2 B=64
+  n = 33,220     (10k digits)           0.015         -            -         -         0.0015
+  n = 332,193    (100k digits)          0.048         0.067        0.0125    0.0116    0.0111-0.0127
+  n = 3,321,928  (1M digits)            0.300         -            0.230     -         -
+  End to end at n = 332193 (100k digits):
+    v1: 16 seats in 388 s  = 24.3 s per seat, B=16, GPU + about 1.3 CPU cores
+    v2: 64 seats in 320.7 s = 5.0 s per seat, B=64, GPU + 2.1 CPU-seconds total
+  For comparison: proth_fast on one CPU core is about 170 s per proof at this n.
+
+CREDITS
+  Method, strand walk and this prover: Turaq Rayn-McLean. The strand reduction as written here (x = A*2^n + B,
+    A = k*c + d gives x = B + d*2^n - c mod N: shifts and one small division, no big division) and its y = x/k GPU form.
+  Arithmetic building blocks used (no code copied):
+  F. Proth (1878), the primality theorem.
+  J. M. Pollard (1971), "The fast Fourier transform in a finite field" (the NTT).
+  A. Schonhage and V. Strassen (1971), big-number multiplication by transforms.
+  J. W. Cooley and J. W. Tukey (1965), W. M. Gentleman and G. Sande (1966): the two butterfly
+    orders used here (Gentleman-Sande forward, Cooley-Tukey inverse, so no bit-reversal pass).
+  The 64-bit prime 2^64 - 2^32 + 1 and its shift-based reduction as popularized by the
+    Plonky2 project (Polygon Zero) (v2..v4).
+  P. L. Montgomery (1985), "Modular multiplication without trial division" (v5.1 field multiply).
+  The 31-bit primes 15*2^27 + 1 and 127*2^24 + 1 (used in zero-knowledge provers as BabyBear and KoalaBear) (v5.1).
+  GMP, the GNU Multiple Precision library (LGPL), linked for the CPU side.
+  George Woltman (gwnum, Prime95), Jean Penne (LLR), Pavel Atnashev (PRST): x86 tools; this prover is a native
+    alternative on the Mac.
+

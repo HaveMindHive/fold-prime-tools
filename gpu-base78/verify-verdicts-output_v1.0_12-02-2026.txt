@@ -1,0 +1,2 @@
+  (167 powers on the CPU: outside the special-form range)
+verdicts identical: 364/364 (57 PRIME, 299 composite, 8 undecided by fold_prove; 948 primes k<400 n<40 known to gmpy2)

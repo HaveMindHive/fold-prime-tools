@@ -1,0 +1,2 @@
+60513 101075 PRIME 4685.3
+gpu-general-base/fold_prove_gpu 78 1 <   18.03s user 2.91s system 0% cpu 1:18:05.72 total

@@ -1,0 +1,10 @@
+n=500: 120/120 residues identical to gmpy2.powmod
+n=501: 120/120 residues identical to gmpy2.powmod
+n=502: 120/120 residues identical to gmpy2.powmod
+n=503: 120/120 residues identical to gmpy2.powmod
+n=3000: 64/64 residues identical to gmpy2.powmod
+n=3001: 64/64 residues identical to gmpy2.powmod
+n=25000: 4/4 residues identical to gmpy2.powmod
+n=25001: 4/4 residues identical to gmpy2.powmod
+n=25002: 4/4 residues identical to gmpy2.powmod
+n=25003: 4/4 residues identical to gmpy2.powmod

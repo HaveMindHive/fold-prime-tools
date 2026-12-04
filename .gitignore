@@ -1,0 +1,13 @@
+*.o
+__pycache__/
+landings/fold_landings
+landings/fold_landings_fast
+strand/strand_landings
+prove-cpu/fold_prove
+prove-cpu/cpu_proth
+check/gmp_check
+check/coverage
+gpu-proth/proth_gpu
+gpu-general-base/fold_prove_gpu
+gpu-base78/fold_prove_gpu
+gpu-base78/gmpcheck/powm

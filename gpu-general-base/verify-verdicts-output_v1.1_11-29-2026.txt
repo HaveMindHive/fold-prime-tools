@@ -1,0 +1,2 @@
+  (98 powers on the CPU: gcd(N, M1) > 1; the rest on the GPU)
+verdicts identical: 364/364 (57 PRIME, 299 composite, 8 undecided by fold_prove; 948 primes k<400 n<40 known to gmpy2)

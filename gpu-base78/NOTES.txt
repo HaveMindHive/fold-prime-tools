@@ -1,0 +1,94 @@
+Development notes. Checks named below as Python scripts were development checks not included here; the repo's checks are
+in C: prove-cpu/fold_prove.c (verdicts, GMP) and check/gmp_check.c (residues, GMP).
+
+proth-gpu-metal-s78-special v1.0 (12-02-2026)
+The fold_prove test for N = k*78^n + 1 with the one big power on the Apple Silicon GPU (Metal), using the form of N.
+Native Mac. Free software (MIT, see LICENSE at the repo root).
+Drop-in for v1.1: same test, same a sequence, same CPU/GMP tail, same stdin/stdout lines
+("k n PRIME|composite|undecided seconds"), same --x and --bench modes. Base 78 only.
+
+WHAT IT DOES
+  Same test as fold_prove.c / v1.1 (Pocklington 1914, F = 78^n, needs 78^n > k): x = a^((N-1)/78) mod N, a = 3 first;
+  composite if x^78 != 1; else gcd(x^(78/p) - 1, N) = 1 for p = 2, 3, 13; the next a if a gcd fails; PRIME when every p
+  has a witness. The GPU computes x = a^E, E = k*78^(n-1), for a batch of seats; the tail runs on the CPU with GMP.
+
+WHAT CHANGED (v1.1 -> s78 special v1.0): 2 transforms per step instead of 7
+  v1.1 is a general Montgomery multiply (R = 2^H - 1): per step x^2 twice (mod 2^H - 1 and 2^H + 1), m = x^2 * N', then
+  m * N: 7 transforms of 2^15. Almost all of that is there because N is treated as a general number.
+  Here N = k*78^n + 1 is used as it is:
+    digits in base beta = 78^4 (balanced), J = floor(n/4), R = beta^J = 78^(4J), K = k*78^(n - 4J), so N = K*R + 1.
+    One step = one plain square P = x^2: forward + inverse transform of length 2^16 (zero-padded, so no wrap). Nothing else.
+    Montgomery with R = 78^(4J): N = 1 mod R, so N' = -1 and m = -(low J digits of P). Then
+      q = (P + m*N)/R = P_hi - K*P_lo,   P = P_hi*R + P_lo split at digit J (any loose split is exact)
+    digit t of q is d_(t+J) - K0*d_t - K1*d_(t-1) (K = K0 + K1*beta): a local digit formula, no product with N or N'.
+    The top of q folds back with K*R = -1 (mod N): x' = K*q_lo - q_hi = K*q (mod N), again local on the digits.
+    So each step is x' = c*K*x^2/R (mod N), c = a when the exponent bit is 1, else 1 (applied as an integer on the digits).
+    With f = K/R mod N and y = f*x the steps are exactly y' = c*y^2: start x = R/K (y = 1), end a^E = K*x/R (GMP, once).
+  The two carry kernels (pdig: coefficients -> digits of P; xdig: digits of P -> x') read and write only nearby digits
+  plus the matching digits J and 2J further up (a few dozen loads per 8 digits).
+  No seat needs a CPU power for gcd reasons (v1.1 needed gcd(N, 2^H - 1) = 1; here N = 1 mod R always).
+  CPU power (mpz_powm, stderr note) only when n < 16, n > 131,059 or K >= 2^43 (k*78^3 >= 2^43, k > 18,535,572);
+  every k on the s78 list (max 183,834) at every n 16..131,059 runs on the GPU.
+  Tried and not used: base 78^3 (needs 41,667 digits at n = 125,000, a 3*2^15 transform: about 6 units of 2^15, no
+  gain); non-integer powers of 78 per digit with root-of-78 weights (the 78-sized steps between digit sizes cost 6-12 bits
+  of headroom per coefficient: does not fit p); a weighted wrap with 78^n = -1/k (the 1/k lands in the coefficients:
+  not an integer, so not exact).
+
+WHY EXACT
+  x is kept as J+3 loose digits, |digit| <= D = beta/2 + 64. Every coefficient of x^2 is then at most (J+3)*D^2
+  <= 32,767 * 18,507,592^2 = 1.1224e19 < p = 2^64 - 2^32 + 1 = 1.8447e19 (J <= 32,764, n <= 131,059).
+  That is above p/2, so the sign is not read from the residue alone. It is read from the parity: a coefficient of a
+  square is 2*sum(x_j*x_l, j < l) + x_(i/2)^2, so it is x_(i/2) mod 2 for even i and even for odd i. Of the two
+  candidates r and r - p (p odd) exactly one has that parity. (This parity rule is what lets base 78^4 = 2^25.14 digits
+  fit up to n = 131,059; with only the p/2 bound they would stop at about n = 107,700.)
+  After that every value is an integer below 2^57 in int64; every carry (balanced split by beta = 78^4, done with an
+  exact multiply-high: floor(u/beta) = mulhi(u, ceil(2^89/beta)) >> 25 for 0 <= u < 2^63) keeps the value exactly.
+  The algebra (q = (P - P_lo*N)/R, K*R = N - 1) is exact for any digit spelling, so only the digit ranges need checking.
+  Checks on every step (any failure: exit code 3, "result not trusted"): every coefficient |z| within the bound above;
+  every digit of P, of q and of x' within D; digits of q at and above J+6 and of x' at and above J+3 exactly 0.
+  Note: v1.1's check also caught a wrong m (a random residue fails the zero test); here there is no m to get wrong, so
+  the checks are range checks only. A GPU fault inside a transform that keeps every range would not be seen per step;
+  the end-to-end GMP and v1.1 comparisons below are the guard for the code itself.
+
+FILES
+  fold_prove_gpu.m                     the whole program (Objective-C host + Metal kernels compiled at run time)
+  build.sh                             build (Xcode command line tools + Homebrew gmp)
+  run-prove-gpu_v1.0_12-02-2026.sh     same runner as v1.1's run-prove-gpu_v1.2 (binary = the one next to it)
+  verify.py                            "python3 verify.py residues" (vs gmpy2), "verdicts" (vs fold_prove), "compare A B"
+  verify-residues-output_v1.0_12-02-2026.txt, verify-verdicts-output_v1.0_12-02-2026.txt
+  run-checks.sh                        the realsize runs below (once); gmpcheck/ = plain mpz_powm for two real seats
+  x-n100k-*, x-n125k-*                 --x residues on the v1.1 realsize seat files (this build: 64 each; v1.1: first 16)
+  realsize-prime-output_v1.0_12-02-2026.txt   117079*78^99186+1
+  bench-paired_v1.0_12-02-2026.txt     v1.1 and this build back to back under the same load
+
+RUN
+  ./build.sh
+  ./fold_prove_gpu 78 [B] < kn-lines          B seats per GPU pass (default 64, at most 64)
+  ./fold_prove_gpu --x 78 [B] < kn-lines      prints "k n hex(3^((N-1)/78) mod N)"
+  ./fold_prove_gpu --bench 78 n steps [B]     ms per step
+  Runner: ./run-prove-gpu_v1.0_12-02-2026.sh survivors-file results-file [B=64] [also-skip-file ...]  (same as v1.1's v1.2)
+  Debug hook: env STEPS=k (stop the power after k steps).
+
+MEASURED 12-02-2026 (M4 Max; GPU shared with three live hunt jobs: proth_gpu x2 and v1.1 fold_prove_gpu 78 64, not
+stopped; v1.1 and this build run back to back, interleaved, same load; bench-paired_v1.0_12-02-2026.txt)
+  --bench 78 n 1000 64, ms per step (64 seats), two rounds:
+    n = 100,100   v1.1 14.42 / 14.43   s78 8.31 / 8.49   (1.72x)   full power 141.8 -> 82.6 s/seat
+    n = 125,000   v1.1 14.62 / 14.67   s78 8.71 / 8.57   (1.70x)   full power 179.8 -> 106.1 s/seat
+  (v1.1 alone measured 4.06 ms/step on 11-29; so under this load everything is about 3.5x slower. Unloaded, the same
+  ratio gives about 2.4 ms/step: about 24 s/seat at n = 100,100 and 31 s/seat at n = 125,000, vs v1.1's 40-ish.)
+  End to end under the same load, B = 64, --x: 64 seats n = 100,100-100,1xx in about 63 min (59 s/seat);
+    64 seats n = 124,989-125,0xx in 87 min (82 s/seat). v1.1 at B = 16 on 16 of them: 180 / about 215 s/seat.
+  117079*78^99186+1 alone (B = 1, while the other checks were queued): 1607.6 s, PRIME.
+
+VERIFIED 12-02-2026 (this build; exit code 0 in every run, no check failure)
+  (1) x = 3^((N-1)/78) mod N vs gmpy2.powmod (verify-residues-output_v1.0_12-02-2026.txt): n = 500, 501, 502, 503:
+      120/120 each (every n mod 4; includes k = 1, 3, 5, 7, 77, 79, 16777215, 16777217); n = 3000, 3001: 64/64 each;
+      n = 25000..25003: 4/4 each. 624/624, all on the GPU.
+  (2) verdicts vs fold_prove 78 (CPU, prove-cpu/): 364/364 identical (57 PRIME, 299 composite, 8 undecided)
+      (verify-verdicts-output_v1.0_12-02-2026.txt; 167 of those seats have n < 16 and are powered on the CPU).
+  (3) residues vs v1.1 --x: first 16 seats of realsize-seats64 (n ~ 100,100): 16/16 identical;
+      first 16 seats of realsize-seats64-n125k (n ~ 125,000): 16/16 identical.
+  (4) residues vs plain GMP mpz_powm (gmpcheck/): 3/3 at n ~ 100,100 and 3/3 at n ~ 125,000 identical.
+  (5) all 64 + 64 realsize residues give x^78 != 1, i.e. composite: 64/64 agree with v1.1's verdicts at n ~ 100,100
+      (realsize-output64_v1.1); 64/64 composite at n ~ 125,000 (v1.1 has no full verdict run there).
+  (6) 117079*78^99186+1 -> PRIME (realsize-prime-output_v1.0_12-02-2026.txt).
