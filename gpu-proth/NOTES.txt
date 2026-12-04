@@ -1,5 +1,6 @@
 Development notes for proth_gpu (versions v1 to v5.2). The development checks named below were run with Python scripts that
 are not part of this repo; the repo's checks are in C: prove-cpu/cpu_proth.c (verdicts) and check/gmp_check.c (residues).
+Files named below that are not in this folder (Python checks, run scripts, logs, earlier versions) were development-only and are not part of the repo.
 
 proth-gpu-metal v5.2 (12-01-2026)
 Proth primality proof for N = k*2^n + 1 on the Apple Silicon GPU (Metal). The whole squaring loop stays on the GPU.

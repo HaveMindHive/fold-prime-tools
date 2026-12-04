@@ -1,5 +1,6 @@
 Development notes. Checks named below as Python scripts were development checks not included here; the repo's checks are
 in C: prove-cpu/fold_prove.c (verdicts, GMP) and check/gmp_check.c (residues, GMP).
+Files named below that are not in this folder (Python checks, run scripts, logs, earlier versions) were development-only and are not part of the repo.
 
 proth-gpu-metal-general v1.1 (11-29-2026)
 The fold_prove test for N = k*b^n + 1 (any base b; built for b = 78) with the one big power on the Apple Silicon GPU (Metal).

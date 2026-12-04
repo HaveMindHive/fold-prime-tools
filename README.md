@@ -32,7 +32,7 @@ The output is PRIME or composite. The Pocklington provers print "undecided" only
 | `gpu-proth/` | `proth_gpu.m` (Proth on the GPU; odd k, k < 2^n, k < 2^128, n ≥ 64) | `proth_gpu --batch n [B] < k lines`, `proth_gpu --mixed [B] < "k n" lines` | `k n PRIME\|COMPOSITE base seconds` |
 | `gpu-general-base/` | `fold_prove_gpu.m` (Pocklington, any b, GPU) | `fold_prove_gpu b [B] < "k n" lines` | same as `fold_prove` |
 | `gpu-base78/` | `fold_prove_gpu.m` (Pocklington, b = 78, GPU) | `fold_prove_gpu 78 [B] < "k n" lines`, `--x 78 [B]` prints 3^((N−1)/78) mod N | same as `fold_prove` |
-| `check/` | `gmp_check.c` | `gmp_check b < "k n hex"` lines from `--x` | mismatches, then a count |
+| `check/` | `gmp_check.c` | `gmp_check b [a] < "k n hex"` lines from `--x` | mismatches, then a count |
 | `check/` | `coverage.c` | `coverage seats_file result_files...` | seats without a verdict, disagreements, PRIMEs |
 
 **The base-78 prover.** It uses the form of N itself. N = K·R + 1 with R = 78^(4J), so N ≡ 1 (mod R), and Montgomery reduction with that R needs no multiply by N or N′. One step is one plain square: 2 transforms of length 2^16, against 7 of length 2^15 in the general-base prover. That is 1.70 to 1.72 times faster per step, measured back to back under the same load.
