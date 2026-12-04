@@ -84,6 +84,31 @@ At publication, every seat below the n being tested had a verdict, with no disag
 
 - **60513·78^101075 + 1 (191,249 digits) is prime.** It was proven three ways with separate code: `gpu-base78`, `gpu-general-base` (4,685 s) and `prove-cpu/fold_prove.c` (plain GMP, 3 h 49 min). factordb id 1100000015430660559. k = 60513 is then retired from the run, as usual once a k has a prime.
 
+## Lean
+
+The statements above are machine-checked in Lean 4 with Mathlib (`lean/`). Zero `sorry`, no `native_decide`; `#print axioms` for every theorem shows only `propext`, `Classical.choice`, `Quot.sound`.
+
+| README statement | Lean theorem (namespace `FoldPrimeTools`) |
+|---|---|
+| "If q divides k or b, it never lands." (q ∣ b with n ≥ 1) | `landing_never` |
+| "Otherwise landing means b^n ≡ −k⁻¹ (mod q)." (needs only q ∤ k) | `landing_iff` |
+| "either q lands on no seat of that k, or it lands on exactly the n with n ≡ n₀ (mod ord_q(b))" | `landing_set` |
+| The strand: "Block q lands on k ≡ k₀ = −(2^n)⁻¹ (mod q)" | `strand_landing` |
+| Pocklington with F = b^n > k: "N is prime when, for every prime p dividing b, some a has a^(N−1) ≡ 1 and gcd(a^((N−1)/p) − 1, N) = 1" | `fold_prove_prime` (general form `pocklington`) |
+| "A base with a^(N−1) ≢ 1 proves N composite" (base not a multiple of N, as in the code) | `fold_prove_composite` |
+| Proth: "N is prime if and only if a^((N−1)/2) ≡ −1 (mod N) for a base a with Jacobi(a, N) = −1" (0 < k < 2^n) | `proth_iff` (`proth_prime`, `proth_of_prime`) |
+| Base-78 prover: N ≡ 1 (mod R), N′ = −1 | `s78_nprime` |
+| q = (P + m·N)/R = P_hi − K·P_lo, exact for any split | `s78_reduce`, `s78_reduce_modEq` |
+| Fold-back x′ = K·q_lo − q_hi ≡ K·q (mod N) | `s78_foldback` |
+| Each step is x′ = c·K·x²/R (mod N) | `s78_step` |
+| Start x = R/K, steps y′ = c·y², end a^E = K·x/R | `s78_ladder`, `s78_ladder_zmod` |
+
+Build (Lean toolchain from `lean/lean-toolchain`, Mathlib v4.36.0-rc2):
+
+```
+cd lean && lake exe cache get && lake build && lake env lean Axioms.lean
+```
+
 ## License
 
 MIT. See LICENSE.
