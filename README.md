@@ -10,14 +10,14 @@ There is no single formula for where the primes sit. Each block writes its own r
 
 **1. Seats.** Fix the base b, the list of k and the range of n. Each pair (k, n) is a seat: one candidate N = k·b^n + 1.
 
-**2. Landings.** A block q (an odd prime) lands on seat (k, n) when q divides k·b^n + 1. If q divides k or b, it never lands. Otherwise landing means b^n ≡ −k⁻¹ (mod q). Then either q lands on no seat of that k, or it lands on exactly the n with n ≡ n₀ (mod ord_q(b)). So the rule for every block is fixed before any seat is visited, and the open seats are what is left once every block up to the depth Q has written its rule.
+**2. Landings.** A block q (an odd prime) lands on seat (k, n) when q divides k·b^n + 1. If q divides k, or q divides b (with n ≥ 1, as in every seat), it never lands. Otherwise landing means b^n ≡ −k⁻¹ (mod q). Then either q lands on no seat of that k, or it lands on exactly the n with n ≡ n₀ (mod ord_q(b)). So the rule for every block is fixed before any seat is visited, and the open seats are what is left once every block up to the depth Q has written its rule.
 
 - `landings/fold_landings.c` reads the landings for all k at once per q. It builds one table of b^j mod q for j < m, with m ≈ √(K·L) for K values of k and L values of n. Each k then needs one lookup per stretch of m values of n (baby/giant steps, Shanks 1971). When ord_q(b) < m, every landing is written out from n₀ and the period. A block therefore costs about 2√(K·L) operations instead of K·L. `fold_landings_fast.c` gives the same output, using Montgomery arithmetic.
 - `strand/strand_landings.c` handles a fixed n with many k (the strand). Block q lands on k ≡ k₀ = −(2^n)⁻¹ (mod q), so one power per block gives every landing.
 
 **3. Proof.** Every open seat goes to a proof, and the answer is exact:
 - b = 2, k odd, k < 2^n: Proth (1878). N is prime if and only if a^((N−1)/2) ≡ −1 (mod N) for a base a with Jacobi(a, N) = −1.
-- any b with b^n > k: Pocklington (1914), with the factored part F = b^n of N − 1 (F > √N). N is prime when, for every prime p dividing b, some a has a^(N−1) ≡ 1 and gcd(a^((N−1)/p) − 1, N) = 1. A base with a^(N−1) ≢ 1 proves N composite.
+- any b with b^n > k: Pocklington (1914), with the factored part F = b^n of N − 1 (F > √N). N is prime when, for every prime p dividing b, some a has a^(N−1) ≡ 1 and gcd(a^((N−1)/p) − 1, N) = 1. A base a coprime to N with a^(N−1) ≢ 1 proves N composite.
 
 The output is PRIME or composite. The Pocklington provers print "undecided" only if b^n ≤ k, or if no base a < 200 completes the proof. Neither has happened in any range reported here. These standard certificates are used on purpose, so anyone can check any result with their own software.
 
@@ -90,12 +90,12 @@ The statements above are machine-checked in Lean 4 with Mathlib (`lean/`). Zero 
 
 | README statement | Lean theorem (namespace `FoldPrimeTools`) |
 |---|---|
-| "If q divides k or b, it never lands." (q ∣ b with n ≥ 1) | `landing_never` |
+| "If q divides k, or q divides b (with n ≥ 1, as in every seat), it never lands." | `landing_never` |
 | "Otherwise landing means b^n ≡ −k⁻¹ (mod q)." (needs only q ∤ k) | `landing_iff` |
 | "either q lands on no seat of that k, or it lands on exactly the n with n ≡ n₀ (mod ord_q(b))" | `landing_set` |
 | The strand: "Block q lands on k ≡ k₀ = −(2^n)⁻¹ (mod q)" | `strand_landing` |
 | Pocklington with F = b^n > k: "N is prime when, for every prime p dividing b, some a has a^(N−1) ≡ 1 and gcd(a^((N−1)/p) − 1, N) = 1" | `fold_prove_prime` (general form `pocklington`) |
-| "A base with a^(N−1) ≢ 1 proves N composite" (base not a multiple of N, as in the code) | `fold_prove_composite` |
+| "A base a coprime to N with a^(N−1) ≢ 1 proves N composite" | `fold_prove_composite` |
 | Proth: "N is prime if and only if a^((N−1)/2) ≡ −1 (mod N) for a base a with Jacobi(a, N) = −1" (0 < k < 2^n) | `proth_iff` (`proth_prime`, `proth_of_prime`) |
 | Base-78 prover: N ≡ 1 (mod R), N′ = −1 | `s78_nprime` |
 | q = (P + m·N)/R = P_hi − K·P_lo, exact for any split | `s78_reduce`, `s78_reduce_modEq` |
